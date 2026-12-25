@@ -2,6 +2,10 @@
 
 A small React + TypeScript app for logging bartending shifts and seeing the week add up. Built from my own airport-bar shifts: AM is 5:45am–1pm, PM is 1pm–9pm.
 
+![Shift & Tip Tracker screenshot](screenshot.png)
+
+[Try the live demo](https://viky-b000.github.io/shift-tip-tracker/)
+
 ## What it does
 
 - A working form: date, AM or PM shift, hours worked, sales, cash tips, card tips
