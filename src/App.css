@@ -83,6 +83,13 @@ button[type='submit']:hover { background: #74482a; }
   font-size: 0.9rem;
 }
 
+.hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #7a6a5f;
+  font-size: 0.9rem;
+}
+
 .week-nav {
   display: flex;
   gap: 10px;

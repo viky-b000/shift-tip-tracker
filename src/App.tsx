@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 
-type ShiftKind = 'AM' | 'PM'
-
 interface Shift {
   id: string
   date: string // YYYY-MM-DD
-  kind: ShiftKind
-  hours: number
+  startTime: string // "HH:MM", 24-hour
+  endTime: string // "HH:MM", 24-hour
+  hours: number // computed from start/end at save time
   sales: number
   cashTips: number
   cardTips: number
@@ -17,15 +16,56 @@ interface Shift {
 const STORAGE_KEY = 'shift-tip-tracker:shifts:v1'
 
 const SAMPLE_SHIFTS: Shift[] = [
-  { id: 'sample-1', date: '2026-12-16', kind: 'PM', hours: 8, sales: 1240, cashTips: 96, cardTips: 142, sample: true },
-  { id: 'sample-2', date: '2026-12-17', kind: 'AM', hours: 7.25, sales: 980, cashTips: 74, cardTips: 118, sample: true },
-  { id: 'sample-3', date: '2026-12-18', kind: 'PM', hours: 8, sales: 1510, cashTips: 121, cardTips: 165, sample: true },
+  { id: 'sample-1', date: '2026-12-16', startTime: '13:00', endTime: '21:00', hours: 8, sales: 1240, cashTips: 96, cardTips: 142, sample: true },
+  { id: 'sample-2', date: '2026-12-17', startTime: '05:45', endTime: '13:00', hours: 7.25, sales: 980, cashTips: 74, cardTips: 118, sample: true },
+  { id: 'sample-3', date: '2026-12-18', startTime: '13:00', endTime: '21:00', hours: 8, sales: 1510, cashTips: 121, cardTips: 165, sample: true },
 ]
+
+// Older saved shifts used kind: 'AM' | 'PM' instead of start/end times.
+// AM was 5:45am–1pm, PM was 1pm–9pm.
+function migrateShift(s: any): Shift | null {
+  if (!s || typeof s.date !== 'string') return null
+  if (typeof s.startTime === 'string' && typeof s.endTime === 'string') {
+    return { ...s, hours: hoursBetween(s.startTime, s.endTime) }
+  }
+  if (s.kind === 'AM' || s.kind === 'PM') {
+    const startTime = s.kind === 'AM' ? '05:45' : '13:00'
+    const endTime = s.kind === 'AM' ? '13:00' : '21:00'
+    return { ...s, startTime, endTime, hours: hoursBetween(startTime, endTime) }
+  }
+  return null
+}
+
+function toMinutes(t: string): number {
+  const [h, m] = t.split(':').map(Number)
+  return h * 60 + (m || 0)
+}
+
+// Hours between two "HH:MM" times. An end time at or before the start
+// time is read as crossing midnight (e.g. 9pm–2am is 5 hours).
+function hoursBetween(start: string, end: string): number {
+  let diff = toMinutes(end) - toMinutes(start)
+  if (diff <= 0) diff += 24 * 60
+  return diff / 60
+}
+
+function fmtTime(t: string): string {
+  const mins = toMinutes(t)
+  const h24 = Math.floor(mins / 60) % 24
+  const m = mins % 60
+  const ampm = h24 < 12 ? 'am' : 'pm'
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12
+  return m === 0 ? `${h12}${ampm}` : `${h12}:${String(m).padStart(2, '0')}${ampm}`
+}
 
 function loadShifts(): Shift[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return JSON.parse(raw) as Shift[]
+    if (raw) {
+      const parsed = JSON.parse(raw) as any[]
+      const migrated = parsed.map(migrateShift).filter((s): s is Shift => s !== null)
+      if (migrated.length) return migrated
+    }
   } catch {
     // fall through to sample data
   }
@@ -61,8 +101,8 @@ function money(n: number): string {
 export default function App() {
   const [shifts, setShifts] = useState<Shift[]>(loadShifts)
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
-  const [kind, setKind] = useState<ShiftKind>('PM')
-  const [hours, setHours] = useState('8')
+  const [startTime, setStartTime] = useState('13:00')
+  const [endTime, setEndTime] = useState('21:00')
   const [sales, setSales] = useState('')
   const [cashTips, setCashTips] = useState('')
   const [cardTips, setCardTips] = useState('')
@@ -99,14 +139,16 @@ export default function App() {
 
   const hasSample = shifts.some((s) => s.sample)
 
+  const formHours = startTime && endTime ? hoursBetween(startTime, endTime) : 0
+
   function addShift(e: React.FormEvent) {
     e.preventDefault()
-    const h = Number(hours)
     const sa = Number(sales)
     const ca = Number(cashTips)
     const cd = Number(cardTips)
     if (!date) return setError('Pick a date for the shift.')
-    if (!h || h <= 0 || h > 16) return setError('Hours should be between 0 and 16.')
+    if (!startTime || !endTime) return setError('Pick a start and end time.')
+    if (!formHours || formHours > 16) return setError('That shift is longer than 16 hours — check the times.')
     if (sa < 0 || ca < 0 || cd < 0 || sales === '' || cashTips === '' || cardTips === '') {
       return setError('Sales and tips need a number — use 0 if there were none.')
     }
@@ -114,8 +156,9 @@ export default function App() {
     const shift: Shift = {
       id: crypto.randomUUID(),
       date,
-      kind,
-      hours: h,
+      startTime,
+      endTime,
+      hours: formHours,
       sales: sa,
       cashTips: ca,
       cardTips: cd,
@@ -151,16 +194,16 @@ export default function App() {
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
           </label>
           <label>
-            Shift
-            <select value={kind} onChange={(e) => setKind(e.target.value as ShiftKind)}>
-              <option value="AM">AM — 5:45am–1pm</option>
-              <option value="PM">PM — 1pm–9pm</option>
-            </select>
+            Start time
+            <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} required />
           </label>
           <label>
-            Hours worked
-            <input type="number" min="0" max="16" step="0.25" value={hours} onChange={(e) => setHours(e.target.value)} required />
+            End time
+            <input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} required />
           </label>
+          {formHours > 0 && (
+            <p className="hint">That's {formHours % 1 === 0 ? formHours : formHours.toFixed(2)} hours.</p>
+          )}
           <label>
             Sales ($)
             <input type="number" min="0" step="0.01" value={sales} onChange={(e) => setSales(e.target.value)} placeholder="0.00" required />
@@ -213,13 +256,13 @@ export default function App() {
         ) : (
           <table>
             <thead>
-              <tr><th>Date</th><th>Shift</th><th>Hours</th><th>Sales</th><th>Cash</th><th>Card</th><th>Total tips</th><th></th></tr>
+              <tr><th>Date</th><th>Time</th><th>Hours</th><th>Sales</th><th>Cash</th><th>Card</th><th>Total tips</th><th></th></tr>
             </thead>
             <tbody>
               {weekShifts.map((s) => (
                 <tr key={s.id}>
                   <td>{fmtDate(s.date)}{s.sample ? ' *' : ''}</td>
-                  <td>{s.kind}</td>
+                  <td>{fmtTime(s.startTime)}–{fmtTime(s.endTime)}</td>
                   <td>{s.hours}</td>
                   <td>{money(s.sales)}</td>
                   <td>{money(s.cashTips)}</td>
